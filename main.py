@@ -1,13 +1,10 @@
-from pathlib import Path as FilePath
 from fastapi import FastAPI, Path, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, computed_field
 from typing import Annotated, Literal, Optional
-import json
+from database import load_data, save_data
 
 app = FastAPI(title="Patient Management API")
-
-DATA_FILE = FilePath(__file__).resolve().parent / "main.json"
 
 
 class Patient(BaseModel):
@@ -44,16 +41,6 @@ class PatientUpdate(BaseModel):
     gender: Annotated[Optional[Literal['male', 'female', 'other']], Field(default=None)]
     height: Annotated[Optional[float], Field(default=None, gt=0)]
     weight: Annotated[Optional[float], Field(default=None, gt=0)]
-
-
-def load_data():
-    with open(DATA_FILE, "r") as f:
-        return json.load(f)
-
-
-def save_data(data):
-    with open(DATA_FILE, "w") as f:
-        json.dump(data, f, indent=2)
 
 
 @app.get("/")

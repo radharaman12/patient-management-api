@@ -1,6 +1,6 @@
 # Patient Management API (FastAPI)
 
-A RESTful CRUD API built with **FastAPI** and **Pydantic** to manage patient records stored in `main.json`, featuring automatic BMI calculation and health verdict classification.
+A RESTful CRUD API built with **FastAPI** and **Pydantic** to manage patient records stored in a SQLite database (`patients.db`), featuring automatic BMI calculation and health verdict classification.
 
 ## Features
 
