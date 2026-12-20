@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -6,6 +7,9 @@ from typing import Any
 DB_FILE = Path(__file__).resolve().parent / "patients.db"
 
 _COLUMNS = ("name", "city", "age", "gender", "height", "weight", "bmi", "verdict")
+_SELECT_COLS = ", ".join(_COLUMNS)
+_SORT_FIELDS = frozenset({"height", "weight", "bmi"})
+_SORT_ORDERS = {"asc": "ASC", "desc": "DESC"}
 
 
 def _connect() -> sqlite3.Connection:
@@ -34,60 +38,109 @@ def init_db() -> None:
         )
 
 
-def load_data() -> dict[str, dict[str, Any]]:
+def _ensure_db() -> None:
     if not DB_FILE.exists():
         init_db()
+
+
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {col: row[col] for col in _COLUMNS}
+
+
+def get_all_patients() -> dict[str, dict[str, Any]]:
+    _ensure_db()
     with closing(_connect()) as conn:
         rows = conn.execute(
-            "SELECT id, name, city, age, gender, height, weight, bmi, verdict "
-            "FROM patients ORDER BY id"
+            f"SELECT id, {_SELECT_COLS} FROM patients ORDER BY id"
         ).fetchall()
-    return {
-        row["id"]: {col: row[col] for col in _COLUMNS}
-        for row in rows
-    }
+    return {row["id"]: _row_to_dict(row) for row in rows}
 
 
-def save_data(data: dict[str, dict[str, Any]]) -> None:
-    if not DB_FILE.exists():
-        init_db()
+def get_patient(patient_id: str) -> dict[str, Any] | None:
+    _ensure_db()
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            f"SELECT {_SELECT_COLS} FROM patients WHERE id = ?",
+            (patient_id,),
+        ).fetchone()
+    return _row_to_dict(row) if row is not None else None
+
+
+def get_sorted_patients(sort_by: str, order: str = "asc") -> list[dict[str, Any]]:
+    if sort_by not in _SORT_FIELDS:
+        raise ValueError(f"Invalid sort field: {sort_by}")
+    if order not in _SORT_ORDERS:
+        raise ValueError(f"Invalid sort order: {order}")
+
+    direction = _SORT_ORDERS[order]
+    _ensure_db()
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            f"SELECT {_SELECT_COLS} FROM patients ORDER BY {sort_by} {direction}"
+        ).fetchall()
+    return [_row_to_dict(row) for row in rows]
+
+
+def create_patient(patient_id: str, record: dict[str, Any]) -> bool:
+    _ensure_db()
+    try:
+        with closing(_connect()) as conn:
+            conn.execute(
+                f"INSERT INTO patients (id, {_SELECT_COLS}) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (patient_id, *(record[col] for col in _COLUMNS)),
+            )
+        return True
+    except sqlite3.IntegrityError as exc:
+        if exc.sqlite_errorcode in (
+            sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY,
+            sqlite3.SQLITE_CONSTRAINT_UNIQUE,
+        ):
+            return False
+        raise
+
+
+def update_patient(
+    patient_id: str,
+    build_record: Callable[[dict[str, Any]], dict[str, Any]],
+) -> bool:
+    _ensure_db()
     with closing(_connect()) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            existing_ids = {
-                row["id"] for row in conn.execute("SELECT id FROM patients").fetchall()
-            }
-            removed_ids = existing_ids - data.keys()
-            if removed_ids:
-                conn.executemany(
-                    "DELETE FROM patients WHERE id = ?",
-                    [(patient_id,) for patient_id in removed_ids],
-                )
+            row = conn.execute(
+                f"SELECT {_SELECT_COLS} FROM patients WHERE id = ?",
+                (patient_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                return False
 
-            if data:
-                conn.executemany(
-                    """
-                    INSERT INTO patients (id, name, city, age, gender, height, weight, bmi, verdict)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        name = excluded.name,
-                        city = excluded.city,
-                        age = excluded.age,
-                        gender = excluded.gender,
-                        height = excluded.height,
-                        weight = excluded.weight,
-                        bmi = excluded.bmi,
-                        verdict = excluded.verdict
-                    """,
-                    [
-                        (patient_id, *(record[col] for col in _COLUMNS))
-                        for patient_id, record in data.items()
-                    ],
-                )
+            updated = build_record(_row_to_dict(row))
+            conn.execute(
+                """
+                UPDATE patients
+                SET name = ?, city = ?, age = ?, gender = ?,
+                    height = ?, weight = ?, bmi = ?, verdict = ?
+                WHERE id = ?
+                """,
+                (*(updated[col] for col in _COLUMNS), patient_id),
+            )
             conn.execute("COMMIT")
+            return True
         except Exception:
             conn.execute("ROLLBACK")
             raise
+
+
+def delete_patient(patient_id: str) -> bool:
+    _ensure_db()
+    with closing(_connect()) as conn:
+        cursor = conn.execute(
+            "DELETE FROM patients WHERE id = ?",
+            (patient_id,),
+        )
+    return cursor.rowcount > 0
 
 
 init_db()

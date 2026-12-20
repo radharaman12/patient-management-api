@@ -5,3 +5,6 @@ venv/
 myenv/
 .DS_Store
 .env
+*.db
+*.db-shm
+*.db-wal
